@@ -1624,6 +1624,9 @@ fn render_block_children_quoted<'a>(
         let originally_tight =
             prev_source_end_line > 0 && child_source_start <= prev_source_end_line + 1;
 
+        // A quote starting a list item owns the list marker only on its opening line.
+        let child_prefix = if output.is_empty() { prefix } else { subsequent_prefix };
+
         // Add blank line between consecutive block elements.
         // Use the blank_prefix (e.g., "> ") to maintain the quote context.
         // Suppress separator before nested blockquotes only when the original
@@ -1639,7 +1642,7 @@ fn render_block_children_quoted<'a>(
             child,
             line_wrapper,
             list_spacing,
-            prefix,
+            child_prefix,
             subsequent_prefix,
             in_heading,
             options,
