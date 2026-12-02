@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use super::model::{
-    Candidate, ContainerContext, NormalizedSource, PreservationError, ProtectedRegion, RegionKind,
+    Candidate, ContainerContext, NormalizedSource, PreservationError, ProtectedRegion, RegionForm,
+    RegionKind,
 };
 use super::registry::{priority, stable_name};
 
@@ -2863,7 +2864,32 @@ pub(crate) fn scan_protected_regions(
             return Err(PreservationError("selected block and inline regions overlap"));
         }
         previous_end = candidate.end;
-        regions.push(ProtectedRegion::from_candidate(source, candidate, regions.len())?);
+        // An authored blank in the container already separates a protected token
+        // from the next paragraph. Adding a bare LF beside a quote-only line
+        // would split the quote itself before comrak sees it.
+        let (before, after) = if candidate.form == RegionForm::Block {
+            let first = lines.partition_point(|line| line.start < candidate.start);
+            let next = lines.partition_point(|line| line.start < candidate.end);
+            let frames = &lines[first].frames;
+            let needs_separator = |line: &Line| {
+                let physical = &source.text[line.start..line.content_end];
+                !physical.trim_matches([' ', '\t']).is_empty()
+                    && !payload_under_frames(&source.text, line, frames).is_some_and(str::is_empty)
+            };
+            (
+                first.checked_sub(1).is_some_and(|index| needs_separator(&lines[index])),
+                lines.get(next).is_some_and(needs_separator),
+            )
+        } else {
+            (false, false)
+        };
+        regions.push(ProtectedRegion::from_candidate(
+            source,
+            candidate,
+            regions.len(),
+            before,
+            after,
+        )?);
     }
     Ok(regions)
 }

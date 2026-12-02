@@ -26,8 +26,6 @@ pub(crate) struct ProtectedSource {
     pub(crate) text: String,
     pub(crate) regions: Vec<ProtectedRegion>,
     pub(crate) tokens: Vec<String>,
-    synthetic_block_prefixes: Vec<bool>,
-    synthetic_block_suffixes: Vec<bool>,
     /// 1-based line numbers in `text` holding a blank line this bridge inserted.
     ///
     /// The reference implementation teaches its parser about block tokens directly, so
@@ -266,32 +264,13 @@ pub(crate) fn protect_source(
 ) -> Result<ProtectedSource, PreservationError> {
     validate_regions(source, &regions)?;
     let tokens: Vec<String> = regions.iter().map(|region| encode_token(region.index)).collect();
-    let synthetic_block_prefixes: Vec<bool> = regions
-        .iter()
-        .map(|region| {
-            region.form == RegionForm::Block
-                && region.start > 0
-                && source.text.as_bytes()[region.start - 1] == b'\n'
-                && (region.start < 2 || source.text.as_bytes()[region.start - 2] != b'\n')
-        })
-        .collect();
-    let synthetic_block_suffixes: Vec<bool> = regions
-        .iter()
-        .map(|region| {
-            region.form == RegionForm::Block
-                && region.end < source.text.len()
-                && !source.text[region.end..].starts_with('\n')
-        })
-        .collect();
     let mut output = String::with_capacity(source.text.len());
     let mut synthetic_blank_lines = Vec::new();
     let mut previous_end = 0;
-    for ((region, token), synthetic_suffix) in
-        regions.iter().zip(&tokens).zip(&synthetic_block_suffixes)
-    {
+    for (region, token) in regions.iter().zip(&tokens) {
         output.push_str(&escape_authored_markers(&source.text[previous_end..region.start]));
         if region.form == RegionForm::Block {
-            if !output.is_empty() && !output.ends_with("\n\n") {
+            if region.needs_blank_before && !output.ends_with("\n\n") {
                 // The Python protected-block adapter yields before an otherwise
                 // adjacent token. Give comrak the equivalent block boundary even
                 // inside a quote or list scaffold; otherwise it can merge the token
@@ -302,7 +281,7 @@ pub(crate) fn protect_source(
             output.push_str(&region.scaffold_prefix);
             output.push_str(token);
             output.push('\n');
-            if *synthetic_suffix {
+            if region.needs_blank_after {
                 // Keep following Markdown out of comrak's token paragraph. Restoration
                 // removes this parser-only blank line using the aligned side-table bit.
                 output.push('\n');
@@ -314,14 +293,7 @@ pub(crate) fn protect_source(
         previous_end = region.end;
     }
     output.push_str(&escape_authored_markers(&source.text[previous_end..]));
-    Ok(ProtectedSource {
-        text: output,
-        regions,
-        tokens,
-        synthetic_block_prefixes,
-        synthetic_block_suffixes,
-        synthetic_blank_lines,
-    })
+    Ok(ProtectedSource { text: output, regions, tokens, synthetic_blank_lines })
 }
 
 fn parse_rendered_stream(rendered: &str) -> Result<(Vec<String>, Vec<usize>), PreservationError> {
@@ -385,10 +357,7 @@ pub(crate) fn restore_source(
     rendered: &str,
     protected: &ProtectedSource,
 ) -> Result<String, PreservationError> {
-    if protected.regions.len() != protected.tokens.len()
-        || protected.regions.len() != protected.synthetic_block_prefixes.len()
-        || protected.regions.len() != protected.synthetic_block_suffixes.len()
-    {
+    if protected.regions.len() != protected.tokens.len() {
         return Err(PreservationError("protected side-table lengths do not match"));
     }
     for (index, (region, token)) in protected.regions.iter().zip(&protected.tokens).enumerate() {
@@ -414,7 +383,7 @@ pub(crate) fn restore_source(
             } else {
                 gaps[index].clear();
             }
-            if protected.synthetic_block_prefixes[index] && gaps[index].ends_with("\n\n") {
+            if region.needs_blank_before && gaps[index].ends_with("\n\n") {
                 gaps[index].pop();
             }
             if !gaps[index + 1].starts_with('\n') {
@@ -423,7 +392,7 @@ pub(crate) fn restore_source(
             gaps[index + 1].remove(0);
             // Remove the synthetic paragraph boundary when the renderer kept it. A
             // tight list drops it on its own, and there is then nothing to take back.
-            if protected.synthetic_block_suffixes[index] && gaps[index + 1].starts_with('\n') {
+            if region.needs_blank_after && gaps[index + 1].starts_with('\n') {
                 gaps[index + 1].remove(0);
             }
         }
@@ -461,8 +430,6 @@ mod tests {
             text: escaped.clone(),
             regions: vec![],
             tokens: vec![],
-            synthetic_block_prefixes: vec![],
-            synthetic_block_suffixes: vec![],
             synthetic_blank_lines: vec![],
         };
         let metrics = protected.measure_inline_text(&escaped).expect("valid authored escapes");

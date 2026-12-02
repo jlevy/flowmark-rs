@@ -327,3 +327,36 @@ fn syntactic_html_inline_simple_tag() {
     let input = "Text with <span>inline html</span> here.\n";
     assert_eq!(fmt(input), "Text with <span>inline html</span> here.\n");
 }
+
+#[test]
+fn list_item_leading_quote_uses_continuation_for_later_paragraphs() {
+    for (input, expected) in [
+        ("- > A\n  >\n  > B\n", "- > A\n  > \n  > B\n"),
+        ("1. > A\n   >\n   > B\n", "1. > A\n   > \n   > B\n"),
+        ("- > > A\n  > >\n  > > B\n", "- > > A\n  > > \n  > > B\n"),
+    ] {
+        assert_eq!(fmt(input), expected);
+        assert_eq!(fmt(expected), expected);
+    }
+}
+
+#[test]
+fn html_blocks_leave_a_markdown_paragraph_inside_its_container() {
+    for (input, expected) in [
+        (
+            "> <aside>\n>\n> **Body**.\n>\n> </aside>\n",
+            "> <aside>\n> \n> **Body**.\n> \n> </aside>\n",
+        ),
+        (
+            "- <aside>\n  \n  **Body**.\n  \n  </aside>\n",
+            "- <aside>\n\n  **Body**.\n\n  </aside>\n",
+        ),
+        (
+            "- > <aside>\n  >\n  > **Body**.\n  >\n  > </aside>\n",
+            "- > <aside>\n  > \n  > **Body**.\n  > \n  > </aside>\n",
+        ),
+    ] {
+        assert_eq!(fmt(input), expected);
+        assert_eq!(fmt(expected), expected);
+    }
+}

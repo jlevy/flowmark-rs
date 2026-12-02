@@ -117,6 +117,9 @@ pub(crate) struct ProtectedRegion {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) source: String,
+    /// Whether adjacent content needs a synthetic separator for the parser.
+    pub(crate) needs_blank_before: bool,
+    pub(crate) needs_blank_after: bool,
     pub(crate) logical_widths: Vec<usize>,
     pub(crate) container: ContainerContext,
     pub(crate) scaffold_prefix: String,
@@ -127,6 +130,8 @@ impl ProtectedRegion {
         source: &NormalizedSource,
         candidate: Candidate,
         index: usize,
+        needs_blank_before: bool,
+        needs_blank_after: bool,
     ) -> Result<Self, PreservationError> {
         let exact = source.slice(candidate.start, candidate.end)?.to_owned();
         let logical_widths = if candidate.form == RegionForm::Inline {
@@ -149,6 +154,8 @@ impl ProtectedRegion {
             start: candidate.start,
             end: candidate.end,
             source: exact,
+            needs_blank_before,
+            needs_blank_after,
             logical_widths,
             container: candidate.container,
             scaffold_prefix: candidate.scaffold_prefix,
